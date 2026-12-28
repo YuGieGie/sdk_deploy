@@ -1,4 +1,4 @@
-name: S10 ROS distribution compatibility, ARM64
+name: S10 ARM64 compile diagnostics
 on:
   push:
     branches: [ci/j704-arm64-20261228]
@@ -13,12 +13,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {label: foxy, jobs: 4, cases: "AA00", digest: "34fbe32f5b1cd3eb25f6becaaa1d293bad754d64c31d96e638e4b30ed82f9f8e"}
+          - {label: g00, jobs: 4, cases: "AA00:policy"}
+          - {label: g01, jobs: 8, cases: "AA00:qa AA00:qahandles"}
     name: ${{ matrix.label }} - ARM64 j${{ matrix.jobs }}
     env:
       CASES: ${{ matrix.cases }}
       JOBS: ${{ matrix.jobs }}
-      IMAGE: docker.io/library/ros@sha256:${{ matrix.digest }}
+      IMAGE: docker.io/library/ros@sha256:bee8749db010911a3c605b68cefbb9468163b196ea36dede752506f56272b535
       BASE: 603206852b92bdc9c7214ce55c9b5b28efe434b5
     steps:
       - name: Check native CPU and download public inputs
@@ -52,38 +53,23 @@ jobs:
           export HOME=/tmp/home TMPDIR=/work/temp
           git config --global --add safe.directory /work/official
           unset CC CXX CFLAGS CXXFLAGS LDFLAGS CMAKE_GENERATOR CMAKE_BUILD_TYPE COLCON_DEFAULTS_FILE
-          source /opt/ros/"$ROS_DISTRO"/setup.bash
+          source /opt/ros/jazzy/setup.bash
           test "$(uname -m)" = aarch64
           test "$(gcc -dumpmachine)" = aarch64-linux-gnu
-          test "$ROS_DISTRO" = foxy || test "$ROS_DISTRO" = humble
+          test "$(gcc -dumpversion)" = 13
           test "$(nproc)" = 4
-          echo "Distribution $ROS_DISTRO"
+          test "$ROS_DISTRO" = jazzy
           export CCACHE_DISABLE=1 CMAKE_BUILD_PARALLEL_LEVEL=$JOBS MAKEFLAGS="-j$JOBS" COLCON_HOME=/tmp/home/colcon OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONHASHSEED=0 PYTHONNOUSERSITE=1 ROS_LOCALHOST_ONLY=1 PYTHONUNBUFFERED=1
-          (lscpu; gcc --version; cmake --version; grep -m1 "<version>" /opt/ros/"$ROS_DISTRO"/share/rclcpp/package.xml; cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max) | tee /work/records/system.txt
+          (lscpu; gcc --version; cat /opt/ros/jazzy/include/rclcpp/rclcpp/version.h; cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max) | tee /work/records/system.txt
           python3 -B tools/paired.py /work/official /work/pre --platform arm --jobs 4 --prepare-only
           chmod +x /work/profile
-          if [ "$ROS_DISTRO" = foxy ]; then
-            cp tools/control_test.py /work/control_test.orig
-            python3 -B - <<'PROBE'
-          # Foxy exposes the same reliability enum with the RMW prefix, e.g.
-          # RMW_QOS_POLICY_RELIABILITY_RELIABLE. Compare the canonical enum value.
-          from pathlib import Path
-          p=Path('tools/control_test.py')
-          t=p.read_text()
-          s='assert ep.topic_type == msg and profile.reliability.name == qos, (name, ep)'
-          assert t.count(s)==1
-          p.write_text(t.replace(s,'''print('Graph',name,ep.topic_type,profile.reliability.name,flush=True)
-                  assert ep.topic_type == msg and profile.reliability.name in (qos, "RMW_QOS_POLICY_RELIABILITY_"+qos), (name,ep.topic_type,profile.reliability.name)'''))
-          PROBE
-            diff -u /work/control_test.orig tools/control_test.py >/work/records/qos.diff || test $? = 1
-          fi
           status=0
           for entry in $CASES; do
             name=${entry%%:*}
             mode=${entry#*:}
             src=/work/src-$name
             if ! test -d "$src"; then
-              if [[ "$name" == stocksource ]]; then cp -a /work/pre/original "$src"; else cp -a /work/pre/optimized "$src"; fi
+              cp -a /work/pre/optimized "$src"
               if test -s /work/patches/$name.diff; then
                 (cd "$src" && git apply --whitespace=error-all /work/patches/$name.diff)
               fi
@@ -92,7 +78,10 @@ jobs:
             r=/work/records/$RUN_LABEL
             w=/work/keep-$RUN_LABEL
             opts=()
-            if [[ "$mode" == standalone || "$mode" == stock ]]; then
+            if [[ "$mode" == policy ]]; then
+              bash /work/policy_compare.sh "$r" "$src" || status=1
+              continue
+            elif [[ "$mode" == standalone || "$mode" == stock ]]; then
               bash /work/extra_compat.sh "$r" "$src" "$mode" || status=1
               continue
             elif [[ "$mode" == udp* || "$mode" == dds ]]; then
@@ -115,11 +104,11 @@ jobs:
             python3 -B /work/inspect_build.py "$w" "$r"
             if [[ "$mode" == checkdeps ]]; then python3 -B /work/dep_probe.py "$w" "$r" || status=1; fi
             if [[ "$mode" == recovery ]]; then python3 -B /work/recovery.py "$w" "$r" || status=1; fi
-            if [[ "$mode" != skip_test ]]; then
+            if [[ "$mode" == plain || "$mode" == nounity ]]; then
               (
                 source "$w/install/setup.bash"
                 export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=132 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
-                export ROS_LOCALHOST_ONLY=1
+                unset ROS_LOCALHOST_ONLY
                 timeout 90 python3 -B tools/control_test.py "$w" "$r/default" --default-file || exit 1
                 timeout 90 python3 -B tools/control_test.py "$w" "$r/edited" --edited || exit 1
                 echo PASS > "$r/result.txt"
@@ -129,7 +118,7 @@ jobs:
               (
                 source "$w/install/setup.bash"
                 export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=123 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
-                export ROS_LOCALHOST_ONLY=1
+                unset ROS_LOCALHOST_ONLY
                 if [[ "$mode" == qahandles ]]; then
                   python3 -B /work/qa.py "$w" "$r" handles external
                 else
@@ -579,7 +568,7 @@ jobs:
             w=/work/build-$side-$mode
             python3 -B tools/measure.py "$copy" "$r/$side-build" --platform arm --incremental --keep "$w"
             (
-              export ROS_LOCALHOST_ONLY=1
+              unset ROS_LOCALHOST_ONLY
               export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=121
               source "$w/install/setup.bash"
               fail=0
@@ -611,7 +600,7 @@ jobs:
           set -eo pipefail
           cd /work/S10-J704-Jazzy
           test "$(ls /sys/class/net)" = lo
-          export ROS_LOCALHOST_ONLY=1
+          unset ROS_LOCALHOST_ONLY
           export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=140
           r=$1
           src=$2
@@ -801,6 +790,65 @@ jobs:
               assert digest(canon)==digest(p/('headers/include/drdds/msg/detail/'+header+'__struct.hpp'))
           run('steady',reuse=True,expect=0)
           (proof/'complete').write_text('PASS\n')
+          SCRIPT
+          cat > policy_compare.sh <<'SCRIPT'
+          #!/usr/bin/env bash
+          # Probe both entry points against the untouched SDK. Never connect to the robot.
+          set -eo pipefail
+          cd /work/S10-J704-Jazzy
+          test "$(uname -m)" = aarch64
+          test "$(ls /sys/class/net)" = lo
+          ulimit -c 0
+          out=$1
+          candidate=$2
+          mkdir -p "$out"
+          for side in stock current; do
+            origin=$candidate
+            if test "$side" = stock; then origin=/work/pre/original; fi
+            python3 -B - "$origin" "$out" "$side" <<'PY'
+          from pathlib import Path
+          import sys,shutil
+          sys.path.insert(0,'tools')
+          from measure import manifest,change_gains,prepare
+          src,out,side=sys.argv[1:]
+          for label in ('default','edited'):
+              target=Path('/work/policy-'+side+'-'+label)
+              record=Path(out)/(side+'-'+label)
+              record.mkdir()
+              prepare(Path(src),target,record)
+              if label=='edited':change_gains(target,record)
+              manifest(target,(target/'src').rglob('*'),record/'inputs.sha256')
+          PY
+          done
+          for label in default edited; do
+            if test "$label" = edited; then kp=81; kd=2.1; else kp=80; kd=2; fi
+            for side in stock current headers; do
+              if test "$side" = stock; then src=/work/policy-stock-$label; else src=/work/policy-current-$label; fi
+              sdk=$src/src/S10_sdk_deploy
+              ort=$sdk/third_party/onnxruntime/arm
+              r=$out/$side-$label
+              mkdir -p "$r"
+              options=()
+              if test "$side" = current; then
+                options+=(-DS10_SEPARATE_ROS)
+                if test -d "$sdk/cmake/controller"; then options+=(-I"$sdk/cmake/controller"); fi
+                options+=("$sdk/run_policy/gains.cpp" "$sdk/run_policy/model_setup.cpp")
+              fi
+              program=/tmp/policy-$side-$label
+              (
+                set -x
+                g++ -std=gnu++17 -O3 -DNDEBUG -w -fPIC "${options[@]}" \
+                  -I"$sdk"/{include/types,include/utils,run_policy,third_party/eigen} -I"$ort/include" \
+                  tools/policy_probe.cpp -L"$ort/lib" -Wl,-rpath,"$ort/lib" -lonnxruntime -o "$program"
+              ) > "$r/compile.log" 2>&1
+              "$program" "$sdk/policy/policy.onnx" "$kp" "$kd" "$r/actions.f32" | tee "$r/policy.txt"
+              sha256sum "$program" "$r/actions.f32" "$sdk/policy/policy.onnx" "$ort/lib/libonnxruntime.so" > "$r/checksums.txt"
+            done
+          done
+          for side in current headers; do
+            python3 -B tools/check_policy.py "$out"/stock-{default,edited} "$out"/$side-{default,edited} "$out/$side.json"
+          done
+          echo PASS > "$out/complete"
           SCRIPT
           echo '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' | base64 -d | gzip -d > patches/AA00.diff
           docker run --rm --network none --user "$(id -u):$(id -g)" --cap-drop ALL -e USER=runner -e LOGNAME=runner -e JOBS -e CASES -v "$PWD:/work" --entrypoint bash "$IMAGE" /work/screen.sh 2>&1 | tee build.log
