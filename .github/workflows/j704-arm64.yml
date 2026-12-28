@@ -1,4 +1,4 @@
-name: S10 ARM64 compile diagnostics
+name: S10 Earlier Jazzy distributions, native ARM64
 on:
   push:
     branches: [ci/j704-arm64-20261228]
@@ -13,12 +13,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {label: g00, jobs: 4, cases: "AB01:order"}
+          - {label: jazzy202506, jobs: 4, cases: "stocksource AB01:qa", digest: "0e1497ee844bb1ff2078ff00b005c05b57d0c42a669832c2c5c1d65f39fba896"}
+          - {label: jazzy202608, jobs: 8, cases: "stocksource AB01:qa", digest: "d849b6203853848bf20f5e5d6d77c1275bff1ff727d93ab055799cb33c2dac7a"}
     name: ${{ matrix.label }} - ARM64 j${{ matrix.jobs }}
     env:
       CASES: ${{ matrix.cases }}
       JOBS: ${{ matrix.jobs }}
-      IMAGE: docker.io/library/ros@sha256:bee8749db010911a3c605b68cefbb9468163b196ea36dede752506f56272b535
+      IMAGE: docker.io/library/ros@sha256:${{ matrix.digest }}
       BASE: 603206852b92bdc9c7214ce55c9b5b28efe434b5
     steps:
       - name: Check native CPU and download public inputs
@@ -68,7 +69,7 @@ jobs:
             mode=${entry#*:}
             src=/work/src-$name
             if ! test -d "$src"; then
-              cp -a /work/pre/optimized "$src"
+              if [[ "$name" == stocksource ]]; then cp -a /work/pre/original "$src"; else cp -a /work/pre/optimized "$src"; fi
               if test -s /work/patches/$name.diff; then
                 (cd "$src" && git apply --whitespace=error-all /work/patches/$name.diff)
               fi
@@ -123,7 +124,7 @@ jobs:
             if [[ "$mode" == verifytypes ]]; then python3 -B /work/verify_types.py "$w" "$r" || status=1; fi
             if [[ "$mode" == checkdeps ]]; then python3 -B /work/dep_probe.py "$w" "$r" || status=1; fi
             if [[ "$mode" == recovery ]]; then python3 -B /work/recovery.py "$w" "$r" || status=1; fi
-            if [[ "$mode" == plain || "$mode" == nounity ]]; then
+            if [[ "$mode" == stocksource || "$mode" == qa ]]; then
               (
                 source "$w/install/setup.bash"
                 export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=132 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
@@ -146,6 +147,11 @@ jobs:
               ) || status=1
             fi
           done
+          if [[ $status == 0 ]]; then
+            for f in default/steady.json default/ramp.json edited/steady.json edited/ramp.json full/rosidl-all.sha256; do
+              cmp "/work/records/stocksource/$f" "/work/records/AB01_qa/$f"
+            done
+          fi
           echo "$status" > /work/paired.status
           exit $status
           SCRIPT
