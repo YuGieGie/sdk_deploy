@@ -1,4 +1,4 @@
-name: S10 ARM64 compile diagnostics
+name: S10 ARM64 SDK option checks
 on:
   push:
     branches: [ci/j704-arm64-20261228]
@@ -14,6 +14,7 @@ jobs:
       matrix:
         include:
           - {label: g00, jobs: 4, cases: "AR00:switch"}
+          - {label: g01, jobs: 8, cases: "AR00:switch"}
     name: ${{ matrix.label }} - ARM64 j${{ matrix.jobs }}
     env:
       CASES: ${{ matrix.cases }}
@@ -1061,7 +1062,17 @@ jobs:
           up=['--packages-up-to','s10_sdk_deploy']
           only=['--packages-select','s10_sdk_deploy']
           dr=['--packages-select','drdds']
-          # Change a user flag without affecting the control logic or the official timings.
+          # Separate, unscored build. A private marker carried by the compiler flags
+          # confirms what code made it into the installed executable.
+          marker=out/'build_id.hpp'
+          marker.write_text("""#pragma once
+          #define VALUE_TEXT(x) #x
+          #define EXPAND_TEXT(x) VALUE_TEXT(x)
+          #ifdef S10_FLAG_CHECK
+          static const char active_s10_option[] __attribute__((used)) =
+              "s10-test-option-" EXPAND_TEXT(S10_FLAG_CHECK) "-ok";
+          #endif
+          """)
           def check(name,cmd,expect):
               row=run(name,cmd)
               active=work/'build/s10_sdk_deploy'
@@ -1078,20 +1089,33 @@ jobs:
               row['active']=[str(f.relative_to(work)) for f in dirs]
               row['flags']=matches
               row['expected']=expect
-              row['respected']=all(('-DS10_FLAG_CHECK='+str(expect) in l if expect else 'S10_FLAG_CHECK' not in l) for _,l in matches)
-              print('CHECKFLAGS',name,row['active'],len(row['objects']),row['respected'],flush=True)
+              row['markers']=[i for i in (81,93,17) if ('s10-test-option-%d-ok'%i).encode() in exe.read_bytes()]
+              row['respected']=(row['markers']==([expect] if expect else [])) and all(('-DS10_FLAG_CHECK='+str(expect) in l if expect else 'S10_FLAG_CHECK' not in l) for _,l in matches)
+              print('CHECKFLAGS',name,row['active'],len(row['objects']),row['markers'],row['respected'],flush=True)
               (out/'report.json').write_text(json.dumps(report,indent=2)+'\n')
-          first=['-DCMAKE_CXX_FLAGS=-DS10_FLAG_CHECK=81']
-          second=['-DCMAKE_CXX_FLAGS:STRING=-DS10_FLAG_CHECK=93']
-          clear=['-DCMAKE_CXX_FLAGS:STRING=']
+          release=os.environ.get('JOBS')=='8'
+          def settings(i):
+              opt='CMAKE_CXX_FLAGS_RELEASE' if release else 'CMAKE_CXX_FLAGS'
+              preset='-O3 -DNDEBUG' if release else ''
+              if i:preset=(preset+' -DS10_FLAG_CHECK='+str(i)+' -include '+str(marker)).strip()
+              return ['-D'+opt+':STRING='+preset]
           check('default',up+arm,None)
-          check('both',up+arm+first,81)
-          check('edit-sdk-only',only+arm+second,93)
-          check('sync-both',up+arm+second,93)
-          check('clear-sdk-only',only+arm+clear,None)
-          check('clear-both',up+arm+clear,None)
-          print('Checked all cases',flush=True)
-          if all(x['respected'] for x in report.values()):(out/'complete').write_text('PASS\n')
+          check('both',up+arm+settings(81),81)
+          check('edit-sdk-only',only+arm+settings(93),93)
+          check('sync-both',up+arm+settings(93),93)
+          check('clear-sdk-only',only+arm+settings(None),None)
+          check('clear-both',up+arm+settings(None),None)
+          run('set-drdds-only',dr+arm+settings(17),False)
+          check('unchanged-sdk-only',only+arm+settings(None),None)
+          check('restore',up+arm+settings(None),None)
+          change_gains(work,out)
+          check('edit-gains',up+arm+settings(None),None)
+          check('no-op',up+arm+settings(None),None)
+          e=report['edit-gains']
+          assert report['restore']['sha']!=e['sha'] and len(e['objects'])==1 and e['objects'][0].endswith('/gains.cpp.o')
+          assert not report['no-op']['objects'] and e['sha']==report['no-op']['sha']
+          if all(x.get('respected',True) for x in report.values()):(out/'complete').write_text('PASS\n')
+          assert (out/'complete').is_file()
           SCRIPT
           cat > generator_order.py <<'SCRIPT'
           """Untimed comparisons of Python generator output under different interpreter hash seeds."""
