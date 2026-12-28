@@ -13,9 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {label: g00, jobs: 4, cases: "P00:qahandles"}
-          - {label: g01, jobs: 4, cases: "P00:standalone"}
-          - {label: g02, jobs: 8, cases: "P00:stock"}
+          - {label: g00, jobs: 4, cases: "P00:udpsdk"}
+          - {label: g01, jobs: 4, cases: "P00:udpstock"}
     name: ${{ matrix.label }} - ARM64 j${{ matrix.jobs }}
     env:
       CASES: ${{ matrix.cases }}
@@ -82,7 +81,7 @@ jobs:
             if [[ "$mode" == standalone || "$mode" == stock ]]; then
               bash /work/extra_compat.sh "$r" "$src" "$mode" || status=1
               continue
-            elif [[ "$mode" == udp || "$mode" == dds ]]; then
+            elif [[ "$mode" == udp* || "$mode" == dds ]]; then
               bash /work/extra_modes.sh "$mode" "$r" "$src" || status=1
               continue
             elif [[ "$mode" == plain ]]; then opts+=(--cmake=-DS10_PIPELINE=OFF)
@@ -535,7 +534,11 @@ jobs:
           r=$2
           cand=$3
           mkdir -p "$r"
-          for side in original optimized; do
+          sides="original optimized"
+          if [[ "$mode" == udpstock ]]; then mode=udp; sides="original"; fi
+          if [[ "$mode" == udpsdk ]]; then mode=udp; sides="optimized"; fi
+          status=0
+          for side in $sides; do
             from=$cand
             if [ "$side" = original ]; then from=/work/pre/original; fi
             copy=/work/$side-$mode
@@ -557,12 +560,29 @@ jobs:
               unset ROS_LOCALHOST_ONLY
               export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=121
               source "$w/install/setup.bash"
-              timeout 90 python3 -B tools/control_test.py "$w" "$r/$side-default" --default-file --mode "$mode"
-              timeout 90 python3 -B tools/control_test.py "$w" "$r/$side-edited" --edited --mode "$mode"
-            )
+              fail=0
+              for label in default edited; do
+                option=--default-file
+                if [ "$label" = edited ]; then option=--edited; fi
+                n=1
+                if [[ "$mode" == udp && "$side" == optimized ]]; then n=3; fi
+                for ((i=1; i<=n; i++)); do
+                  dest="$r/$side-$label"
+                  if [[ $i -gt 1 ]]; then dest="$dest-$i"; fi
+                  rc=0
+                  timeout 90 python3 -B tools/control_test.py "$w" "$dest" "$option" --mode "$mode" || rc=$?
+                  echo "$rc" > "$dest.status"
+                  if [[ $rc -ne 0 ]]; then fail=1; fi
+                done
+              done
+              exit "$fail"
+            ) || status=1
           done
-          python3 -B tools/check_frames.py "$r"
-          echo "PASS $mode" > "$r/mode.txt"
+          if [[ "$sides" == 'original optimized' ]]; then
+            python3 -B tools/check_frames.py "$r" || status=1
+          fi
+          if [[ $status -eq 0 ]]; then echo "PASS $mode" > "$r/mode.txt"; fi
+          exit "$status"
           SCRIPT
           cat > extra_compat.sh <<'SCRIPT'
           #!/bin/bash
