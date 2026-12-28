@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {label: g00, jobs: 4, cases: "AL00:recovery AL00:checkdeps AL00:ignore AL00:isolate AL00:installed"}
-          - {label: g01, jobs: 8, cases: "AL00:qa AL00:qahandles AL00:policy AL00:dispatch"}
+          - {label: g00, jobs: 4, cases: "AL00:dds"}
+          - {label: g01, jobs: 8, cases: "AL00:udpsdk"}
     name: ${{ matrix.label }} - ARM64 j${{ matrix.jobs }}
     env:
       CASES: ${{ matrix.cases }}
