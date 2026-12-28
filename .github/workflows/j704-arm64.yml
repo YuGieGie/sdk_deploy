@@ -1,4 +1,4 @@
-name: S10 ROS Humble ARM64 checks
+name: S10 ARM64 compile diagnostics
 on:
   push:
     branches: [ci/j704-arm64-20261228]
@@ -13,13 +13,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {label: g00, jobs: 4, cases: "AU00:flags4"}
-          - {label: g01, jobs: 8, cases: "AU00:flags8"}
+          - {label: g00, jobs: 4, cases: "AU00:udpstock"}
+          - {label: g01, jobs: 4, cases: "AU00:udp15stock"}
+          - {label: g02, jobs: 4, cases: "AU00:udp15sdk"}
     name: ${{ matrix.label }} - ARM64 j${{ matrix.jobs }}
     env:
       CASES: ${{ matrix.cases }}
       JOBS: ${{ matrix.jobs }}
-      IMAGE: docker.io/library/ros@sha256:8e702b87749590be2c77dff5445624015f3a6637b6757da1b9984ec8cd3fc9b3
+      IMAGE: docker.io/library/ros@sha256:bee8749db010911a3c605b68cefbb9468163b196ea36dede752506f56272b535
       BASE: 603206852b92bdc9c7214ce55c9b5b28efe434b5
     steps:
       - name: Check native CPU and download public inputs
@@ -53,14 +54,14 @@ jobs:
           export HOME=/tmp/home TMPDIR=/work/temp
           git config --global --add safe.directory /work/official
           unset CC CXX CFLAGS CXXFLAGS LDFLAGS CMAKE_GENERATOR CMAKE_BUILD_TYPE COLCON_DEFAULTS_FILE
-          source /opt/ros/humble/setup.bash
+          source /opt/ros/jazzy/setup.bash
           test "$(uname -m)" = aarch64
           test "$(gcc -dumpmachine)" = aarch64-linux-gnu
-          test "$(gcc -dumpversion)" = 11
+          test "$(gcc -dumpversion)" = 13
           test "$(nproc)" = 4
-          test "$ROS_DISTRO" = humble
+          test "$ROS_DISTRO" = jazzy
           export CCACHE_DISABLE=1 CMAKE_BUILD_PARALLEL_LEVEL=$JOBS MAKEFLAGS="-j$JOBS" COLCON_HOME=/tmp/home/colcon OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONHASHSEED=0 PYTHONNOUSERSITE=1 ROS_LOCALHOST_ONLY=1 PYTHONUNBUFFERED=1
-          (lscpu; gcc --version; cmake --version; grep -m1 "<version>" /opt/ros/humble/share/rclcpp/package.xml; cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max) | tee /work/records/system.txt
+          (lscpu; gcc --version; cat /opt/ros/jazzy/include/rclcpp/rclcpp/version.h; cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max) | tee /work/records/system.txt
           python3 -B tools/paired.py /work/official /work/pre --platform arm --jobs 4 --prepare-only
           chmod +x /work/profile
           status=0
@@ -81,7 +82,7 @@ jobs:
             if [[ "$mode" == order ]]; then
               python3 -B /work/generator_order.py "$src" "$w" "$r" || status=1
               continue
-            elif [[ "$mode" =~ ^(symlink|merge|both|clean|ignore|isolate|switch|flags4|flags8)$ ]]; then
+            elif [[ "$mode" =~ ^(symlink|merge|both|clean|ignore|isolate|switch)$ ]]; then
               python3 -B /work/workspace_check.py "$src" "$w" "$r" "$mode" || status=1
               continue
             elif [[ "$mode" == policy ]]; then
@@ -110,8 +111,8 @@ jobs:
             python3 -B /work/inspect_build.py "$w" "$r"
             if [[ "$mode" == dispatch ]]; then
               (
-                export ROS_LOCALHOST_ONLY=1
-                export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=126
+                unset ROS_LOCALHOST_ONLY
+                export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=126
                 python3 -B /work/public_check.py "$w" "$r"
               ) || status=1
             fi
@@ -127,8 +128,8 @@ jobs:
             if [[ "$mode" == plain || "$mode" == nounity ]]; then
               (
                 source "$w/install/setup.bash"
-                export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=132 ROS_LOCALHOST_ONLY=1
-                export ROS_LOCALHOST_ONLY=1
+                export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=132 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+                unset ROS_LOCALHOST_ONLY
                 timeout 90 python3 -B tools/control_test.py "$w" "$r/default" --default-file || exit 1
                 timeout 90 python3 -B tools/control_test.py "$w" "$r/edited" --edited || exit 1
                 echo PASS > "$r/result.txt"
@@ -137,8 +138,8 @@ jobs:
             if [[ "$mode" == qa* ]]; then
               (
                 source "$w/install/setup.bash"
-                export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=123 ROS_LOCALHOST_ONLY=1
-                export ROS_LOCALHOST_ONLY=1
+                export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=123 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+                unset ROS_LOCALHOST_ONLY
                 if [[ "$mode" == qaserial ]]; then
                   python3 -B /work/qa.py "$w" "$r" serialization
                 elif [[ "$mode" == qahandles ]]; then
@@ -701,8 +702,8 @@ jobs:
             w=/work/build-$side-$mode
             python3 -B tools/measure.py "$copy" "$r/$side-build" --platform arm --incremental --keep "$w"
             (
-              export ROS_LOCALHOST_ONLY=1
-              export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=121
+              unset ROS_LOCALHOST_ONLY
+              export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=121
               source "$w/install/setup.bash"
               fail=0
               for label in default edited; do
@@ -734,8 +735,8 @@ jobs:
           set -eo pipefail
           cd /work/S10-J704-Jazzy
           test "$(ls /sys/class/net)" = lo
-          export ROS_LOCALHOST_ONLY=1
-          export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=140
+          unset ROS_LOCALHOST_ONLY
+          export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=140
           r=$1
           src=$2
           mode=$3
@@ -1140,60 +1141,52 @@ jobs:
           up=['--packages-up-to','s10_sdk_deploy']
           only=['--packages-select','s10_sdk_deploy']
           dr=['--packages-select','drdds']
-          # Separate, unscored build. A private marker carried by the compiler flags
-          # confirms what code made it into the installed executable.
-          marker=out/'build_id.hpp'
-          marker.write_text("""#pragma once
-          #define VALUE_TEXT(x) #x
-          #define EXPAND_TEXT(x) VALUE_TEXT(x)
-          #ifdef S10_FLAG_CHECK
-          static const char active_s10_option[] __attribute__((used)) =
-              "s10-test-option-" EXPAND_TEXT(S10_FLAG_CHECK) "-ok";
-          #endif
-          """)
-          def check(name,cmd,expect):
-              row=run(name,cmd)
-              active=work/'build/s10_sdk_deploy'
-              if 'Sync.cmake' in (active/'CMakeFiles/rl_deploy.dir/build.make').read_text():
-                  dirs=[build/'s10',build/'gamepad']
+          if mode in ('merge','symlink','both','clean'):
+              a=run('full',up+arm)
+              change_gains(work,out)
+              b=run('rebuild',up+arm)
+              assert a['sha']!=b['sha'] and len(b['objects'])==1 and b['objects'][0].endswith('/gains.cpp.o')
+              c=run('repeat',up+arm)
+              assert c['sha']==b['sha'] and not c['objects']
+              if mode=='clean':
+                  d=run('clean-first',up+['--cmake-clean-first']+arm)
+                  assert d['sha']==b['sha'] and len(d['objects'])==len(a['objects'])
               else:
-                  dirs=[active]
-              flags=[p for top in dirs for p in sorted(top.rglob('flags.make')) if any(k in str(p) for k in ['s10_transport.dir/','interface.dir/','s10_gains.dir/','s10_control.dir/'])]
-              assert flags
-              matches=[]
-              for f in flags:
-                  line=next(l for l in f.read_text().splitlines() if l.startswith('CXX_FLAGS ='))
-                  matches.append((str(f.relative_to(work)),line))
-              row['active']=[str(f.relative_to(work)) for f in dirs]
-              row['flags']=matches
-              row['expected']=expect
-              row['markers']=[i for i in (81,93,17) if ('s10-test-option-%d-ok'%i).encode() in exe.read_bytes()]
-              row['respected']=(row['markers']==([expect] if expect else [])) and all(('-DS10_FLAG_CHECK='+str(expect) in l if expect else 'S10_FLAG_CHECK' not in l) for _,l in matches)
-              print('CHECKFLAGS',name,row['active'],len(row['objects']),row['markers'],row['respected'],flush=True)
-              (out/'report.json').write_text(json.dumps(report,indent=2)+'\n')
-          release=os.environ.get('JOBS')=='8'
-          def settings(i):
-              opt='CMAKE_CXX_FLAGS_RELEASE' if release else 'CMAKE_CXX_FLAGS'
-              preset='-O3 -DNDEBUG' if release else ''
-              if i:preset=(preset+' -DS10_FLAG_CHECK='+str(i)+' -include '+str(marker)).strip()
-              return ['-D'+opt+':STRING='+preset]
-          check('default',up+arm,None)
-          check('both',up+arm+settings(81),81)
-          check('edit-sdk-only',only+arm+settings(93),93)
-          check('sync-both',up+arm+settings(93),93)
-          check('clear-sdk-only',only+arm+settings(None),None)
-          check('clear-both',up+arm+settings(None),None)
-          run('set-drdds-only',dr+arm+settings(17),False)
-          check('unchanged-sdk-only',only+arm+settings(None),None)
-          check('restore',up+arm+settings(None),None)
-          change_gains(work,out)
-          check('edit-gains',up+arm+settings(None),None)
-          check('no-op',up+arm+settings(None),None)
-          e=report['edit-gains']
-          assert report['restore']['sha']!=e['sha'] and len(e['objects'])==1 and e['objects'][0].endswith('/gains.cpp.o')
-          assert not report['no-op']['objects'] and e['sha']==report['no-op']['sha']
-          if all(x.get('respected',True) for x in report.values()):(out/'complete').write_text('PASS\n')
-          assert (out/'complete').is_file()
+                  cmd='source install/setup.bash && ros2 pkg executables s10_sdk_deploy && python3 -B -c "from drdds.msg import Steer; from rclpy.serialization import serialize_message; assert len(serialize_message(Steer()))>0"'
+                  output=subprocess.check_output(['bash','-ec',cmd],cwd=work)
+                  assert b's10_sdk_deploy rl_deploy' in output
+          elif mode=='ignore':
+              run('full',up+arm)
+              (work/S10/'COLCON_IGNORE').touch()
+              run('ignore',dr+arm,False)
+              assert (build/'pipeline.mode').read_text()=='OFF'
+              assert not any(x.startswith(('build/drdds/transport/','build/drdds/gamepad/','build/drdds/s10/')) for x in report['ignore']['objects'])
+              (work/S10/'COLCON_IGNORE').unlink()
+              change_gains(work,out)
+              run('restore',up+arm)
+              assert (build/'pipeline.mode').read_text()=='ON' and report['restore']['sha']!=report['full']['sha']
+          elif mode=='isolate':
+              run('full',up+arm)
+              shutil.move(str(work/S10),str(work/'saved-sdk'))
+              (work/'saved-sdk/COLCON_IGNORE').touch()
+              run('dr-only',dr+arm,False)
+              assert (build/'pipeline.mode').read_text()=='OFF'
+              (work/'saved-sdk/COLCON_IGNORE').unlink()
+              shutil.move(str(work/'saved-sdk'),str(work/S10))
+              change_gains(work,out)
+              run('restore',up+arm)
+              assert (build/'pipeline.mode').read_text()=='ON' and report['restore']['sha']!=report['full']['sha']
+          elif mode=='switch':
+              a=run('default',up+arm)
+              b=run('no-pipeline',up+arm+['-DS10_PIPELINE=OFF'])
+              assert (work/'build/s10_sdk_deploy/CMakeFiles/rl_deploy.dir').is_dir()
+              change_gains(work,out)
+              c=run('plain-rebuild',up+arm+['-DS10_PIPELINE=OFF'])
+              assert b['sha']!=c['sha'] and len(c['objects'])==1
+              d=run('pipeline',up+arm+['-DS10_PIPELINE=ON'])
+              assert d['sha']!=a['sha']
+          else:raise ValueError(mode)
+          (out/'complete').write_text('PASS\n')
           SCRIPT
           cat > generator_order.py <<'SCRIPT'
           """Untimed comparisons of Python generator output under different interpreter hash seeds."""
