@@ -18,6 +18,7 @@ jobs:
     name: Rehearse the ${{ matrix.ros }} AL00 kit with ${{ matrix.jobs }} jobs
     env:
       JOBS: ${{ matrix.jobs }}
+      RUN_ROS: ${{ matrix.ros }}
       REPEAT: '4'
       IMAGE: docker.io/library/ros@sha256:${{ matrix.digest }}
       BASE: 603206852b92bdc9c7214ce55c9b5b28efe434b5
@@ -91,7 +92,7 @@ jobs:
             -e HOME=/tmp -e USER=runner -e LOGNAME=runner \
             -v "$PWD:/evidence:ro" -v "$(realpath ../official):/official:ro" \
             -v "$(realpath ../arm-runs):/runs" --entrypoint bash "$IMAGE" \
-            /evidence/rerun.sh /official "/runs/j$JOBS" "$JOBS" 1 "${{ matrix.ros }}" 2>&1 | tee ../arm-runs/build.log
+            /evidence/rerun.sh /official "/runs/j$JOBS" "$JOBS" 1 "$RUN_ROS" 2>&1 | tee ../arm-runs/build.log
       - name: Save verification traces
         if: always()
         run: |
