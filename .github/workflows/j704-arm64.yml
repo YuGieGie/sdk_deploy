@@ -98,7 +98,7 @@ jobs:
           echo "$status" > /work/paired.status
           exit "$status"
           SCRIPT
-          docker run --rm --network none --cap-drop ALL -e JOBS -e MODE -e REPEAT -v "$PWD:/work" --entrypoint bash "$IMAGE" /work/native.sh 2>&1 | tee build.log
+          docker run --rm --network none --user "$(id -u):$(id -g)" --cap-drop ALL -e USER=runner -e LOGNAME=runner -e JOBS -e MODE -e REPEAT -v "$PWD:/work" --entrypoint bash "$IMAGE" /work/native.sh 2>&1 | tee build.log
       - name: Verify real gain changes on isolated loopback
         if: always()
         run: |
@@ -126,7 +126,7 @@ jobs:
           python3 -B tools/check_frames.py /work/verification
           echo PASS > /work/verification/result.txt
           SCRIPT
-          docker run --rm --network none --cap-drop ALL -v "$PWD:/work" --entrypoint bash "$IMAGE" /work/loopback.sh 2>&1 | tee loopback.log
+          docker run --rm --network none --user "$(id -u):$(id -g)" --cap-drop ALL -e USER=runner -e LOGNAME=runner -v "$PWD:/work" --entrypoint bash "$IMAGE" /work/loopback.sh 2>&1 | tee loopback.log
       - name: Package measurements and validation logs only
         if: always()
         run: |
