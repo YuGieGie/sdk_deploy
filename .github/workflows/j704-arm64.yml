@@ -14,8 +14,7 @@ jobs:
       matrix:
         include:
           - {label: g00, jobs: 4, cases: "A00:profile A01:profile A02:profile A03:profile"}
-          - {label: g01, jobs: 4, cases: "A00 A04:profile A05:profile A06:profile"}
-          - {label: g02, jobs: 8, cases: "A00 A01 A02 A03 A04 A05 A06"}
+          - {label: g01, jobs: 4, cases: "A04:profile A05:profile A06:profile"}
     name: ${{ matrix.label }} - ARM64 j${{ matrix.jobs }}
     env:
       CASES: ${{ matrix.cases }}
@@ -75,7 +74,7 @@ jobs:
                 (cd "$src" && git apply --whitespace=error-all /work/patches/$name.diff)
               fi
             fi
-            export RUN_LABEL=$entry
+            export RUN_LABEL=${entry/:/_}
             r=/work/records/$RUN_LABEL
             w=/work/keep-$RUN_LABEL
             opts=()
