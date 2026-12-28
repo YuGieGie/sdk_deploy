@@ -1,4 +1,4 @@
-name: S10 ROS Humble ARM64 checks
+name: S10 ARM64 compile diagnostics
 on:
   push:
     branches: [ci/j704-arm64-20261228]
@@ -13,14 +13,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {label: g00, jobs: 4, cases: "AU00:recovery AU00:checkdeps AU00:ignore AU00:isolate"}
-          - {label: g01, jobs: 8, cases: "AU00:udpsdk"}
-          - {label: g02, jobs: 4, cases: "AU00:dds"}
+          - {label: g00, jobs: 4, cases: "AU00:ignore AU00:isolate AU00:switch"}
+          - {label: g01, jobs: 8, cases: "AU00:merge AU00:symlink AU00:both AU00:clean"}
+          - {label: g02, jobs: 4, cases: "AU00:standalone AU00:stock"}
     name: ${{ matrix.label }} - ARM64 j${{ matrix.jobs }}
     env:
       CASES: ${{ matrix.cases }}
       JOBS: ${{ matrix.jobs }}
-      IMAGE: docker.io/library/ros@sha256:8e702b87749590be2c77dff5445624015f3a6637b6757da1b9984ec8cd3fc9b3
+      IMAGE: docker.io/library/ros@sha256:bee8749db010911a3c605b68cefbb9468163b196ea36dede752506f56272b535
       BASE: 603206852b92bdc9c7214ce55c9b5b28efe434b5
     steps:
       - name: Check native CPU and download public inputs
@@ -54,14 +54,14 @@ jobs:
           export HOME=/tmp/home TMPDIR=/work/temp
           git config --global --add safe.directory /work/official
           unset CC CXX CFLAGS CXXFLAGS LDFLAGS CMAKE_GENERATOR CMAKE_BUILD_TYPE COLCON_DEFAULTS_FILE
-          source /opt/ros/humble/setup.bash
+          source /opt/ros/jazzy/setup.bash
           test "$(uname -m)" = aarch64
           test "$(gcc -dumpmachine)" = aarch64-linux-gnu
-          test "$(gcc -dumpversion)" = 11
+          test "$(gcc -dumpversion)" = 13
           test "$(nproc)" = 4
-          test "$ROS_DISTRO" = humble
+          test "$ROS_DISTRO" = jazzy
           export CCACHE_DISABLE=1 CMAKE_BUILD_PARALLEL_LEVEL=$JOBS MAKEFLAGS="-j$JOBS" COLCON_HOME=/tmp/home/colcon OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONHASHSEED=0 PYTHONNOUSERSITE=1 ROS_LOCALHOST_ONLY=1 PYTHONUNBUFFERED=1
-          (lscpu; gcc --version; cmake --version; grep -m1 "<version>" /opt/ros/humble/share/rclcpp/package.xml; cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max) | tee /work/records/system.txt
+          (lscpu; gcc --version; cat /opt/ros/jazzy/include/rclcpp/rclcpp/version.h; cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max) | tee /work/records/system.txt
           python3 -B tools/paired.py /work/official /work/pre --platform arm --jobs 4 --prepare-only
           chmod +x /work/profile
           status=0
@@ -111,8 +111,8 @@ jobs:
             python3 -B /work/inspect_build.py "$w" "$r"
             if [[ "$mode" == dispatch ]]; then
               (
-                export ROS_LOCALHOST_ONLY=1
-                export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=126
+                unset ROS_LOCALHOST_ONLY
+                export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=126
                 python3 -B /work/public_check.py "$w" "$r"
               ) || status=1
             fi
@@ -128,8 +128,8 @@ jobs:
             if [[ "$mode" == plain || "$mode" == nounity ]]; then
               (
                 source "$w/install/setup.bash"
-                export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=132 ROS_LOCALHOST_ONLY=1
-                export ROS_LOCALHOST_ONLY=1
+                export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=132 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+                unset ROS_LOCALHOST_ONLY
                 timeout 90 python3 -B tools/control_test.py "$w" "$r/default" --default-file || exit 1
                 timeout 90 python3 -B tools/control_test.py "$w" "$r/edited" --edited || exit 1
                 echo PASS > "$r/result.txt"
@@ -138,8 +138,8 @@ jobs:
             if [[ "$mode" == qa* ]]; then
               (
                 source "$w/install/setup.bash"
-                export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=123 ROS_LOCALHOST_ONLY=1
-                export ROS_LOCALHOST_ONLY=1
+                export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DOMAIN_ID=123 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+                unset ROS_LOCALHOST_ONLY
                 if [[ "$mode" == qaserial ]]; then
                   python3 -B /work/qa.py "$w" "$r" serialization
                 elif [[ "$mode" == qahandles ]]; then
@@ -702,8 +702,8 @@ jobs:
             w=/work/build-$side-$mode
             python3 -B tools/measure.py "$copy" "$r/$side-build" --platform arm --incremental --keep "$w"
             (
-              export ROS_LOCALHOST_ONLY=1
-              export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=121
+              unset ROS_LOCALHOST_ONLY
+              export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=121
               source "$w/install/setup.bash"
               fail=0
               for label in default edited; do
@@ -735,8 +735,8 @@ jobs:
           set -eo pipefail
           cd /work/S10-J704-Jazzy
           test "$(ls /sys/class/net)" = lo
-          export ROS_LOCALHOST_ONLY=1
-          export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=140
+          unset ROS_LOCALHOST_ONLY
+          export RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=140
           r=$1
           src=$2
           mode=$3
